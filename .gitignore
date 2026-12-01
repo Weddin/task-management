@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+*.user
+*.suo
+
+# Runtime logs
+logs/
+*.log
+
+# Local tooling and IDE state
+.vs/
+.idea/
+.awb/
+*.swp
+
+# Local environment overrides
+.env
+appsettings.*.local.json

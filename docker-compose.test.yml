@@ -1,0 +1,55 @@
+# Isolated infrastructure for the integration test suite.
+#
+# Everything here is namespaced away from the development stack in docker-compose.yml:
+# different project name, different container names (task-mgmt-it-*), different host ports
+# (PostgreSQL 5434, RabbitMQ 5673/15673) and its own volume, so a test run can never touch
+# the data of the running development containers.
+#
+# Start it with:  docker compose -f docker-compose.test.yml up -d --wait
+# Stop it with:   docker compose -f docker-compose.test.yml down
+#
+# The credentials below are local test credentials. Every port is published on the loopback
+# interface only, so the test infrastructure is reachable from this machine and from nowhere else;
+# the credentials are not secrets and are deliberately obvious.
+name: task-management-it
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: task-mgmt-it-postgres
+    environment:
+      POSTGRES_DB: taskmanager_it
+      POSTGRES_USER: task_mgmt_it
+      POSTGRES_PASSWORD: task_mgmt_it_test_only
+    ports:
+      # 127.0.0.1:5434 on the host: the development PostgreSQL container owns 5433.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - task-mgmt-it-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U task_mgmt_it -d taskmanager_it"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: task-mgmt-it-rabbitmq
+    environment:
+      # Dedicated credentials instead of the well-known guest/guest pair, so a test broker can never
+      # be mistaken for the development broker.
+      RABBITMQ_DEFAULT_USER: task_mgmt_it
+      RABBITMQ_DEFAULT_PASS: task_mgmt_it_test_only
+      RABBITMQ_DEFAULT_VHOST: /
+    ports:
+      # 127.0.0.1:5673 and 127.0.0.1:15673: the development RabbitMQ container owns 5672/15672.
+      - "127.0.0.1:5673:5672"
+      - "127.0.0.1:15673:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+volumes:
+  task-mgmt-it-postgres-data:

@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to the same branch cancels the run that is still testing the previous commit.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (unit + integration)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # The integration suite talks to these containers on the host ports of docker-compose.test.yml
+      # (PostgreSQL 5434, RabbitMQ 5673/15673). --wait blocks until both health checks pass, so the
+      # suite never races the containers. The development stack of docker-compose.yml is not deployed.
+      - name: Start test infrastructure
+        run: docker compose -f docker-compose.test.yml up -d --wait
+
+      - name: Restore
+        run: dotnet restore TaskManagement.sln
+
+      # Fails the job when a direct or transitive dependency has a published vulnerability. The dotnet
+      # CLI only prints the findings, so the workflow has to turn them into a non-zero exit code.
+      - name: Audit package vulnerabilities
+        run: |
+          set -e
+          dotnet list TaskManagement.sln package --vulnerable --include-transitive | tee audit.txt
+          if grep -q "has the following vulnerable packages" audit.txt; then
+            echo "::error:: Vulnerable package dependencies detected, see the audit output above."
+            exit 1
+          fi
+
+      # Warnings are not escalated into errors here: the projects currently build warning-free, and
+      # this gate should not fail CI on a warning that comes from a third-party package itself.
+      # Vulnerable dependencies are caught by the audit step above instead.
+      - name: Build
+        run: dotnet build TaskManagement.sln -c Release --no-restore
+
+      - name: Unit tests
+        run: dotnet test tests/TaskManagement.UnitTests -c Release --no-build
+
+      - name: Integration tests
+        run: dotnet test tests/TaskManagement.IntegrationTests -c Release --no-build
+
+      - name: Stop test infrastructure
+        if: always()
+        run: docker compose -f docker-compose.test.yml down
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: |
+            tests/TaskManagement.IntegrationTests/bin/Release/net8.0/logs/
+            tests/TaskManagement.UnitTests/bin/Release/net8.0/logs/
+          if-no-files-found: ignore

@@ -1,14 +1,15 @@
-using MassTransit;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using OpenTelemetry.Trace;
 using Serilog;
 using TaskManagement.Eventing.Configuration;
-using TaskManagement.Eventing.Consumers;
+using TaskManagement.Eventing.Contracts;
+using TaskManagement.Eventing.Ingress;
 
-var builder = Host.CreateApplicationBuilder(args);
+// ---------------------------------------------------------------------------
+// The listener is a service of its own: it accepts task change events over HTTP (the synchronous
+// interaction between services) and consumes them from the event queue (the asynchronous interaction),
+// and it records whatever it receives.
+// ---------------------------------------------------------------------------
+var builder = WebApplication.CreateBuilder(args);
 
 // ---------------------------------------------------------------------------
 // Logging: the listener is the observability endpoint of the eventing design,
@@ -25,6 +26,7 @@ builder.Services.AddSerilog();
 
 builder.Services.AddOpenTelemetry()
     .WithTracing(tracing => tracing
+        .AddAspNetCoreInstrumentation()
         .AddHttpClientInstrumentation()
         .AddOtlpExporter(options =>
         {
@@ -54,93 +56,62 @@ else
     builder.Services.AddHostedService<EventListenerWorker>();
 }
 
-var host = builder.Build();
-host.Run();
+// The synchronous method accepts one task event per call, and the log line it writes is the only result of
+// that call. A request body much larger than a task event is not worth buffering here: this endpoint exists
+// for the task management API, and an oversized body is a client mistake rather than a payload to store.
+const long MaxTaskEventRequestBodyBytes = 16 * 1024;
+
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = MaxTaskEventRequestBodyBytes);
+
+builder.Services.AddSingleton<TaskEventIngress>();
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    var xmlPath = Path.Combine(AppContext.BaseDirectory, "TaskManagement.EventListener.xml");
+    if (File.Exists(xmlPath))
+    {
+        options.IncludeXmlComments(xmlPath);
+    }
+});
+
+var app = builder.Build();
+
+app.UseSerilogRequestLogging();
+
+if (app.Configuration["OpenApi:EnableSwagger"] != "false")
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+// The synchronous method of the listener: the task management API hands it the event it has just
+// produced, and the event is recorded here and now. A task event is a record of something that already
+// happened, so the response only says whether the record was accepted.
+app.MapPost("/api/task-events", (TaskEventIngress ingress, TaskChangedEventPayload payload) =>
+        ingress.TryAccept(payload, out var problem)
+            ? Results.Accepted()
+            : Results.Problem(
+                title: "Task event is not valid",
+                detail: problem,
+                statusCode: StatusCodes.Status400BadRequest))
+    .WithName("AcceptTaskEvent")
+    .WithSummary("Receives one task change event and records it in the listener log.")
+    .WithDescription("Internal method of the synchronous event channel: the task management API posts the event "
+        + "it has just produced. It is not protected by authentication, like the rest of this service, so its "
+        + "port is meant for the network of the service, not for the open internet.")
+    .WithTags("Task events")
+    .Produces(StatusCodes.Status202Accepted)
+    .ProducesProblem(StatusCodes.Status400BadRequest);
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
+    .WithName("Health")
+    .WithSummary("Liveness probe.")
+    .WithTags("Health");
+
+app.Run();
 
 /// <summary>
 /// Entry point of the standalone task event listener.
 /// </summary>
 public partial class Program;
-
-/// <summary>
-/// MassTransit based listener: the bus is started by MassTransit's own hosted service,
-/// this worker only reports that consumption is active and keeps the process alive.
-/// </summary>
-internal sealed class EventListenerWorker : IHostedService
-{
-    private readonly ILogger<EventListenerWorker> _logger;
-
-    /// <summary>
-    /// Initializes the worker.
-    /// </summary>
-    /// <param name="logger">Logger.</param>
-    public EventListenerWorker(ILogger<EventListenerWorker> logger)
-    {
-        _logger = logger;
-    }
-
-    /// <inheritdoc />
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Task event listener started in MassTransit mode.");
-
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Task event listener stopped.");
-
-        return Task.CompletedTask;
-    }
-}
-
-/// <summary>
-/// Raw RabbitMQ listener: consumes the durable task event queue with the plain client,
-/// for producers that publish JSON directly. The consumer itself reconnects with backoff,
-/// so the worker only owns its lifecycle.
-/// </summary>
-internal sealed class RawEventListenerWorker : IHostedService
-{
-    private readonly ILogger<RawEventListenerWorker> _logger;
-    private readonly CancellationTokenSource _cancellation = new();
-    private readonly RawTaskChangeConsumer _consumer;
-    private Task? _run;
-
-    /// <summary>
-    /// Initializes the worker.
-    /// </summary>
-    /// <param name="options">RabbitMQ options.</param>
-    /// <param name="topology">Event topology to declare and consume from.</param>
-    /// <param name="logger">Logger.</param>
-    public RawEventListenerWorker(RabbitMqOptions options, EventTopology topology, ILogger<RawEventListenerWorker> logger)
-    {
-        _logger = logger;
-        _consumer = new RawTaskChangeConsumer(options, topology, logger);
-    }
-
-    /// <inheritdoc />
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        // The consumer retries on its own, so the host is not blocked by a broker that is down.
-        _run = Task.Run(() => _consumer.RunAsync(_cancellation.Token), CancellationToken.None);
-
-        return Task.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        _cancellation.Cancel();
-
-        if (_run is not null)
-        {
-            await _run.WaitAsync(cancellationToken);
-        }
-
-        await _consumer.DisposeAsync();
-
-        _logger.LogInformation("Task event listener stopped.");
-    }
-}

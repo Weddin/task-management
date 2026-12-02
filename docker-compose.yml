@@ -50,6 +50,11 @@ services:
       RabbitMq__Password: guest
       OpenTelemetry__OtlpEndpoint: http://otel-collector:4318
       OpenApi__EnableSwagger: "true"
+      # Both transports of the specification are on: the event queue and the synchronous call of the
+      # listener. TaskEvents__Transport accepts Queue, Http or Both.
+      TaskEvents__Transport: Both
+      TaskEvents__ListenerBaseUrl: http://event-listener:8081
+      TaskEvents__ListenerTimeoutSeconds: "2"
     ports:
       - "8080:8080"
     depends_on:
@@ -57,6 +62,10 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      # Started, not waited for: a listener that is unreachable costs the API a warning in its own log,
+      # it does not make a stored task change fail.
+      event-listener:
+        condition: service_started
 
   event-listener:
     build:
@@ -64,12 +73,17 @@ services:
       dockerfile: src/TaskManagement.EventListener/Dockerfile
     container_name: task-management-event-listener
     environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8081
       Listener__Mode: MassTransit
       RabbitMq__Host: rabbitmq
       RabbitMq__Port: "5672"
       RabbitMq__Username: guest
       RabbitMq__Password: guest
       OpenTelemetry__OtlpEndpoint: http://otel-collector:4318
+      OpenApi__EnableSwagger: "true"
+    ports:
+      - "8081:8081"
     depends_on:
       rabbitmq:
         condition: service_healthy

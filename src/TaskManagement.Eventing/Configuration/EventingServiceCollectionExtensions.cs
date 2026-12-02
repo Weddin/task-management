@@ -1,8 +1,10 @@
 using MassTransit;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using TaskManagement.Core.Abstractions;
 using TaskManagement.Eventing.Consumers;
 using TaskManagement.Eventing.Contracts;
+using TaskManagement.Eventing.Publishers;
 
 namespace TaskManagement.Eventing.Configuration;
 
@@ -106,6 +108,80 @@ public static class EventingServiceCollectionExtensions
                 }
             });
         });
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the transport, or the transports, that carry task events out of the producing process:
+    /// the synchronous notification of the listener service, the event queue, or both.
+    /// </summary>
+    /// <param name="services">Service collection.</param>
+    /// <param name="configuration">Application configuration.</param>
+    /// <returns>The same service collection.</returns>
+    /// <remarks>
+    /// Call it after <see cref="AddTaskEventing"/>: the queue transport needs the MassTransit publish
+    /// endpoint that call registers.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The transport name is unknown, or the configuration asks for the synchronous notification without
+    /// a usable listener address. Misconfiguration fails at startup instead of sending events to an
+    /// address nobody listens on.
+    /// </exception>
+    public static IServiceCollection AddTaskEventPublishing(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var options = configuration.GetSection(TaskEventDeliveryOptions.SectionName).Get<TaskEventDeliveryOptions>()
+            ?? new TaskEventDeliveryOptions();
+
+        var problems = options.Validate();
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Invalid {TaskEventDeliveryOptions.SectionName} configuration: {string.Join(" ", problems)}");
+        }
+
+        services.AddSingleton(options);
+
+        if (options.NotifiesListener())
+        {
+            services.AddHttpClient(HttpTaskEventPublisher.ClientName, client =>
+            {
+                client.BaseAddress = new Uri(options.ListenerBaseUrl);
+                client.Timeout = TimeSpan.FromSeconds(options.ListenerTimeoutSeconds);
+            });
+
+            services.AddScoped<HttpTaskEventPublisher>();
+        }
+
+        if (options.SendsToQueue())
+        {
+            services.AddScoped<MassTransitTaskEventPublisher>();
+        }
+
+        if (options.SendsToQueue() && options.NotifiesListener())
+        {
+            // Both transports implement the same transport interface, so the composition spells out which
+            // one plays which role instead of leaving it to overload resolution.
+            services.AddScoped<ITaskEventPublisher>(provider => new CompositeTaskEventPublisher(
+                provider.GetRequiredService<HttpTaskEventPublisher>(),
+                provider.GetRequiredService<MassTransitTaskEventPublisher>()));
+        }
+        else if (options.NotifiesListener())
+        {
+            services.AddScoped<ITaskEventPublisher>(
+                provider => provider.GetRequiredService<HttpTaskEventPublisher>());
+        }
+        else
+        {
+            services.AddScoped<ITaskEventPublisher>(
+                provider => provider.GetRequiredService<MassTransitTaskEventPublisher>());
+        }
 
         return services;
     }

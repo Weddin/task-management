@@ -5,6 +5,7 @@ using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using TaskManagement.Eventing.Configuration;
 using TaskManagement.Eventing.Contracts;
+using TaskManagement.Eventing.Observability;
 
 namespace TaskManagement.Eventing.Consumers;
 
@@ -175,19 +176,7 @@ public sealed class RawTaskChangeConsumer : IAsyncDisposable
                 throw new JsonException("The task event body is empty.");
             }
 
-            _logger.LogInformation(
-                "Task event {ChangeType}: TaskId={TaskId} UserId={UserId} Title=\"{Title}\" " +
-                "Status={StatusChange} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
-                "EventId={EventId} OccurredAt={OccurredAt:O}",
-                payload.ChangeType,
-                payload.TaskId,
-                payload.UserId,
-                payload.Title,
-                TaskStatusNames.DescribeChange(payload.PreviousStatus, payload.Status),
-                payload.CreatedAt,
-                payload.UpdatedAt,
-                payload.EventId,
-                payload.OccurredAt);
+            _logger.LogTaskEvent(payload, TaskEventLog.QueueSource);
 
             await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, cancellationToken);
         }

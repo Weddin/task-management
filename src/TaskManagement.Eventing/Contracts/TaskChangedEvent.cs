@@ -64,4 +64,24 @@ public sealed record TaskChangedEvent
 
     /// <summary>Instant when the event was produced, in UTC.</summary>
     public DateTime OccurredAt { get; init; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Converts the event into the payload shape the listener records, so every transport logs the same
+    /// fields through the same helper.
+    /// </summary>
+    /// <returns>Payload carrying the same values as this event.</returns>
+    public TaskChangedEventPayload ToPayload() => new()
+    {
+        EventId = EventId,
+        ChangeType = ChangeType,
+        TaskId = TaskId,
+        UserId = UserId,
+        Title = Title,
+        Description = Description,
+        Status = Status,
+        PreviousStatus = PreviousStatus,
+        CreatedAt = CreatedAt,
+        UpdatedAt = UpdatedAt,
+        OccurredAt = OccurredAt
+    };
 }

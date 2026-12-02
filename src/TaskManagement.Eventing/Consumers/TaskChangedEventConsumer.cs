@@ -2,6 +2,7 @@ using MassTransit;
 using Microsoft.Extensions.Logging;
 using TaskManagement.Core.Entities;
 using TaskManagement.Eventing.Contracts;
+using TaskManagement.Eventing.Observability;
 
 namespace TaskManagement.Eventing.Consumers;
 
@@ -31,19 +32,7 @@ public sealed class TaskChangedEventConsumer : IConsumer<TaskChangedEvent>
     {
         var domainEvent = context.Message;
 
-        _logger.LogInformation(
-            "Task event {ChangeType}: TaskId={TaskId} UserId={UserId} Title=\"{Title}\" " +
-            "Status={StatusChange} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
-            "EventId={EventId} OccurredAt={OccurredAt:O}",
-            domainEvent.ChangeType,
-            domainEvent.TaskId,
-            domainEvent.UserId,
-            domainEvent.Title,
-            TaskStatusNames.DescribeChange(domainEvent.PreviousStatus, domainEvent.Status),
-            domainEvent.CreatedAt,
-            domainEvent.UpdatedAt,
-            domainEvent.EventId,
-            domainEvent.OccurredAt);
+        _logger.LogTaskEvent(domainEvent.ToPayload(), TaskEventLog.QueueSource);
 
         return Task.CompletedTask;
     }

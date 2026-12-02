@@ -454,6 +454,9 @@ public sealed class IntegrationTestFixture : IDisposable
         ["RabbitMq__Password"] = RabbitMqPassword,
         ["RabbitMq__VirtualHost"] = RabbitMqVirtualHost,
         ["RabbitMq__EventQueue"] = EventQueue,
+        // The suite reads the events back from the queue, so it pins the queue transport: the synchronous
+        // transport would make these tests depend on a listener process the suite does not run.
+        ["TaskEvents__Transport"] = "Queue",
         ["OpenTelemetry__OtlpEndpoint"] = string.Empty,
         ["OpenApi__EnableSwagger"] = "false",
         ["Serilog__MinimumLevel__Default"] = "Warning"

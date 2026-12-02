@@ -21,13 +21,13 @@ API-сервис для управления задачами пользоват
 src/
   TaskManagement.Core            # TaskItem и статусы, ITaskRepository, TaskService, DTO, события-абстракции, валидаторы
   TaskManagement.Infrastructure  # TaskDbContext, EfTaskRepository, миграция при старте
-  TaskManagement.Eventing        # контракт TaskChangedEvent, publisher/consumer, опции RabbitMQ
+  TaskManagement.Eventing        # контракт TaskChangedEvent, publisher и consumer, опции RabbitMQ и каналов доставки
   TaskManagement.Api             # HTTP-эндпоинты, обработка ошибок, Swagger (producer)
-  TaskManagement.EventListener   # отдельный сервис-слушатель очереди (consumer)
+  TaskManagement.EventListener   # отдельный сервис-слушатель: приём событий по HTTP и чтение очереди
 tools/
   TaskManagement.Migrations.Postgres # design-time фабрика и миграции EF Core
 tests/
-  TaskManagement.UnitTests       # 105 unit-тестов (Core, репозиторий, валидаторы, eventing)
+  TaskManagement.UnitTests       # 164 unit-теста (Core, репозиторий, валидаторы, eventing)
   TaskManagement.IntegrationTests # 32 интеграционных теста (PostgreSQL, RabbitMQ, HTTP API)
 ```
 
@@ -55,6 +55,7 @@ docker compose up --build -d
 | Сервис | Порт в хосте |
 | --- | --- |
 | API | http://localhost:8080 (Swagger: http://localhost:8080/swagger) |
+| Слушатель событий | http://localhost:8081 (Swagger: http://localhost:8081/swagger) |
 | PostgreSQL | 5433 (5432 оставлен локальному Postgres.app) |
 | RabbitMQ | 5672, management UI http://localhost:15672 (guest/guest) |
 | OTLP-коллектор | 4318 |
@@ -102,7 +103,8 @@ docker compose down -v         # остановить и удалить тома
    dotnet run --project src/TaskManagement.Api
    ```
 
-4. В другом терминале запустить слушатель событий:
+4. В другом терминале запустить слушатель событий — он поднимется на
+   `http://localhost:8081`, и API отправит ему события по этому адресу:
 
    ```bash
    dotnet run --project src/TaskManagement.EventListener
@@ -199,8 +201,53 @@ curl -X DELETE http://localhost:8080/api/tasks/{id}
 
 ## События об изменениях задач
 
-Асинхронное взаимодействие: при создании, изменении и удалении задачи API публикует событие
-`TaskChangedEvent` в RabbitMQ, отдельный сервис-слушатель его читает и логирует.
+Изменение задачи доходит до слушателя двумя путями. Оба описывают одно и то же событие с одним
+и тем же `EventId`:
+
+- **синхронно** (пункт 2 ТЗ): после записи в БД API сам вызывает слушателя — `POST
+  /api/task-events`;
+- **асинхронно** (пункт 3 ТЗ): API публикует `TaskChangedEvent` в RabbitMQ, слушатель читает
+  очередь.
+
+Канал выбирает ключ `TaskEvents:Transport`: `Both` (по умолчанию), `Http` или `Queue`.
+
+### Синхронное взаимодействие: методы слушателя
+
+Слушатель — веб-сервис на `http://localhost:8081` (в контейнере тот же порт):
+
+| Метод | Путь | Ответ |
+| --- | --- | --- |
+| POST | `/api/task-events` | `202 Accepted`, если событие записано в лог; `400 ProblemDetails`, если у события нет `TaskId`, `UserId` или `Title` |
+| GET | `/health` | `200` |
+| GET | `/swagger` | документация методов слушателя |
+
+Слушатель принимает событие и логирует его. Своей базы событий у него нет: записью изменений
+служат его логи. Одно и то же событие он может получить и по HTTP, и из очереди — путь доставки
+видно в строке лога по `Source=http` или `Source=queue`. `EventId` при этом один, и он же служит
+ключом идемпотентности: по нему видно, что две строки описывают одно изменение, а не два.
+
+`POST /api/task-events` — внутренняя метода канала доставки. Тело запроса ограничено 16 КБ
+(`Kestrel:Limits:MaxRequestBodySize`), потому что на одно изменение приходится одно событие:
+слишком большое тело слушатель не читает и отвечает 413.
+Авторизации у неё нет — как и у всего этого сервиса: авторизации в ТЗ нет. Поэтому порт 8081
+рассчитан на сеть сервиса, а не на открытый интернет.
+
+### Если слушатель или брокер недоступны
+
+- синхронный вызов нелетальный: таймаут `TaskEvents:ListenerTimeoutSeconds` (по умолчанию 2 с),
+  ошибка соединения или не-2xx ответ пишутся в лог API предупреждением, а ответ клиенту
+  остаётся прежним (`201`, `200`, `204`). Цена синхронного канала — деградировавший слушатель
+  добавляет запросу ожидание до этого таймаута; если оно не нужно, `TaskEvents:Transport=Queue`
+  убирает синхронный вызов совсем;
+- публикация в очередь ведёт себя как раньше: запись в БД уже сохранена, ошибка публикации
+  логируется и отдаётся как 502 ProblemDetails. 502 здесь не откат изменения: задача сохранена,
+  не доставлено только событие, поэтому повтор запроса создаёт ещё одно событие об этом изменении.
+
+Отсюда сознательная асимметрия: `PUT` может вернуть 502 из-за очереди, хотя слушатель уже принял
+это же событие по HTTP. Порядок именно такой — сначала синхронный вызов, потом очередь: отказ
+брокера не должен отменять обязательный синхронный канал.
+
+### Асинхронное взаимодействие: RabbitMQ
 
 - обмен: `task-events` (durable fanout), очередь: `task-events` (durable), связка exchange → queue;
 - dead-леттер: обмен `task-events-dlx` и очередь `task-events-dlq` — туда попадают сообщения,
@@ -225,9 +272,14 @@ curl -X DELETE http://localhost:8080/api/tasks/{id}
 Строка лога слушателя:
 
 ```
-[02:43:50 INF] Task event task.updated: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New->InProgress CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:50Z EventId=... OccurredAt=...
-[02:43:12 INF] Task event task.created: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:12Z EventId=... OccurredAt=...
+[02:43:50 INF] Task event task.updated: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New->InProgress CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:50Z EventId=1cf3... OccurredAt=2026-11-30T22:43:50Z Source=http
+[02:43:50 INF] Task event task.updated: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New->InProgress CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:50Z EventId=1cf3... OccurredAt=2026-11-30T22:43:50Z Source=queue
+[02:43:12 INF] Task event task.created: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:12Z EventId=6d8a... OccurredAt=2026-11-30T22:43:12Z Source=http
 ```
+
+При `TaskEvents:Transport=Both` одно изменение попадает в лог дважды — по одному разу на канал.
+Это ожидаемо: одинаковый `EventId` в обеих строках и показывает, что изменение было одним.
+`TaskEvents:Transport=Http` или `Queue` оставляют в логе одну строку.
 
 Режим слушателя выбирается ключом `Listener:Mode`, и в очереди всегда ровно один потребитель:
 
@@ -239,9 +291,6 @@ curl -X DELETE http://localhost:8080/api/tasks/{id}
 ```bash
 Listener__Mode=Raw dotnet run --project src/TaskManagement.EventListener
 ```
-
-Публикация событий не ломает API: если брокер недоступен, запись в БД уже сохранена,
-а ошибка публикации логируется и отдаётся как 502 ProblemDetails.
 
 ## Конфигурация
 
@@ -259,16 +308,24 @@ API, `src/TaskManagement.Api/appsettings.json`:
 | `RabbitMq:DeadLetterExchange`, `RabbitMq:DeadLetterQueue` | `task-events-dlx`, `task-events-dlq` | куда попадают сообщения, которые не удалось разобрать |
 | `RabbitMq:EndpointPrefix` | пусто | префикс всех имён топологии (`staging:task-events` и т. д.) |
 | `RabbitMq:PrefetchCount` | `10` | prefetch сырого потребителя |
+| `TaskEvents:Transport` | `Both` | как доставлять события слушателю: `Both`, `Http` или `Queue` |
+| `TaskEvents:ListenerBaseUrl` | пусто — адрес задаётся извне | куда API отправляет синхронный `POST /api/task-events`; без него процесс не стартует, если канал включает HTTP |
+| `TaskEvents:ListenerTimeoutSeconds` | `2` | сколько секунд ждём ответ слушателя (1..60) |
 | `OpenTelemetry:OtlpEndpoint` | пусто (экспорт выключен) | адрес OTLP-коллектора, например `http://localhost:4318` |
 | `OpenApi:EnableSwagger` | `true` | включить Swagger UI |
 | `Serilog:MinimumLevel` | `Information` | уровень логирования |
 
 Слушатель, `src/TaskManagement.EventListener/appsettings.json`: `Listener:Mode`, секция `RabbitMq`,
-`OpenTelemetry:OtlpEndpoint`, `Serilog`.
+`OpenTelemetry:OtlpEndpoint`, `OpenApi:EnableSwagger`, `Serilog`. Адрес HTTP-приёма событий в
+appsettings не записан: локально его даёт профиль запуска (`http://localhost:8081` из
+`Properties/launchSettings.json`), в контейнере — `ASPNETCORE_URLS` из `docker-compose.yml`
+(`http://+:8081`).
 
 Секция `RabbitMq` проверяется при старте процесса: отсутствующая секция, порт вне диапазона,
 пустое имя очереди или виртуальный хост без `/` дают понятную ошибку вида
-`Invalid RabbitMq configuration: ...` вместо неочевидного сбоя соединения позже.
+`Invalid RabbitMq configuration: ...` вместо неочевидного сбоя соединения позже. Секция
+`TaskEvents` проверяется так же: неизвестное имя канала или HTTP-канал без адреса слушателя дают
+`Invalid TaskEvents configuration: ...`.
 
 Все ключи можно переопределить переменными окружения через `__`, например
 `ConnectionStrings__postgres` или `RabbitMq__Host` (так сделано в `docker-compose.yml`).
@@ -340,13 +397,15 @@ Design-time фабрика `PostgresDbContextFactory` читает `ConnectionSt
 ./scripts/run-tests.sh integration  # только integration
 ```
 
-**Unit — 105 тестов** (`dotnet test tests/TaskManagement.UnitTests -c Release`): инварианты и
+**Unit — 164 теста** (`dotnet test tests/TaskManagement.UnitTests -c Release`): инварианты и
 переходы статусов `TaskItem`, поведение `TaskService` (публикация событий, ошибки,
 конкурентность), `EfTaskRepository` на InMemory-провайдере, валидаторы запросов, имена и
 аргументы топологии RabbitMQ, валидация `RabbitMqOptions` (в том числе отказ старта при
-незаданном пароле), контракт публикуемого события (тип изменения, имена статусов, отсутствие
-`PreviousStatus` у создания и удаления, отсутствие стрелки, когда статус не менялся), разбор
-payload события.
+незаданном пароле), каналы доставки событий (`TaskEvents:Transport`, обязательный адрес
+слушателя, состав регистрированных транспортов), контракт публикуемого события (тип изменения,
+имена статусов, отсутствие `PreviousStatus` у создания и удаления, отсутствие стрелки, когда
+статус не менялся), доставка одного события обоим каналам с одним `EventId` и в порядке
+«сначала слушатель, потом очередь», разбор payload события и приём события методом слушателя.
 
 **Integration — 32 теста** (`dotnet test tests/TaskManagement.IntegrationTests -c Release`) на
 настоящих PostgreSQL и RabbitMQ из `docker-compose.test.yml`: отдельный compose-проект
@@ -365,7 +424,8 @@ payload события.
   `task-events` ровно один раз, не смешиваются между задачами и содержат поля контракта.
 
 Фикстура поднимает контейнеры, если они не запущены, ждёт их готовности, применяет миграции и
-чистит очередь перед прогоном.
+чистит очередь перед прогоном. Она же фиксирует `TaskEvents__Transport=Queue`: интеграционные
+тесты читают ровно тот канал, который сами производят, и не зависят от запущенного слушателя.
 
 ## CI
 

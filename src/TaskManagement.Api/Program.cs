@@ -6,11 +6,9 @@ using OpenTelemetry.Trace;
 using Serilog;
 using TaskManagement.Api.Endpoints;
 using TaskManagement.Api.Middleware;
-using TaskManagement.Core.Abstractions;
 using TaskManagement.Core.Validation;
 using TaskManagement.Core.Services;
 using TaskManagement.Eventing.Configuration;
-using TaskManagement.Eventing.Publishers;
 using TaskManagement.Infrastructure;
 using TaskManagement.Infrastructure.Persistence;
 
@@ -49,10 +47,13 @@ builder.Services.AddOpenTelemetry()
 // ---------------------------------------------------------------------------
 builder.Services.AddTaskPersistence(builder.Configuration);
 builder.Services.AddHostedService<DatabaseInitializer>();
-// The API only publishes task events; consuming them is the listener service's job.
+// The API only produces task events; consuming them is the listener service's job.
 builder.Services.AddTaskEventing(builder.Configuration, consumeTaskEvents: false);
 
-builder.Services.AddScoped<ITaskEventPublisher, MassTransitTaskEventPublisher>();
+// Both transports the specification asks for: the synchronous notification of the listener service and
+// the event queue. TaskEvents:Transport decides which of them run.
+builder.Services.AddTaskEventPublishing(builder.Configuration);
+
 builder.Services.AddScoped<ITaskService, TaskService>();
 
 builder.Services.AddValidatorsFromAssemblyContaining<CreateTaskRequestValidator>();

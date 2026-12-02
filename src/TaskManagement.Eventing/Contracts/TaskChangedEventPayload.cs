@@ -39,10 +39,13 @@ public sealed record TaskChangedEventPayload
     [JsonConverter(typeof(TaskStatusJsonConverter))]
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>Status before the change, normalized to the status name.</summary>
+    /// <summary>
+    /// Status before the change, normalized to the status name, or <see langword="null"/> when the
+    /// event carries none (create and delete).
+    /// </summary>
     [JsonPropertyName("previousStatus")]
     [JsonConverter(typeof(TaskStatusJsonConverter))]
-    public string PreviousStatus { get; init; } = string.Empty;
+    public string? PreviousStatus { get; init; }
 
     /// <summary>Task creation timestamp in UTC.</summary>
     [JsonPropertyName("createdAt")]

@@ -12,7 +12,11 @@ namespace TaskManagement.UnitTests.Eventing;
 /// </summary>
 public class EventingServiceCollectionExtensionsTests
 {
-    private static IConfiguration BuildConfiguration(string host = "localhost", string username = "guest", int port = 5672)
+    private static IConfiguration BuildConfiguration(
+        string host = "localhost",
+        string username = "guest",
+        string password = "guest",
+        int port = 5672)
     {
         return new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -20,7 +24,7 @@ public class EventingServiceCollectionExtensionsTests
                 [$"{RabbitMqOptions.SectionName}:Host"] = host,
                 [$"{RabbitMqOptions.SectionName}:Port"] = port.ToString(),
                 [$"{RabbitMqOptions.SectionName}:Username"] = username,
-                [$"{RabbitMqOptions.SectionName}:Password"] = "guest",
+                [$"{RabbitMqOptions.SectionName}:Password"] = password,
                 [$"{RabbitMqOptions.SectionName}:VirtualHost"] = "/",
                 [$"{RabbitMqOptions.SectionName}:EventQueue"] = "task-events"
             })
@@ -74,5 +78,18 @@ public class EventingServiceCollectionExtensionsTests
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*RabbitMq*");
+    }
+
+    [Fact]
+    public void AddTaskEventing_MissingPassword_FailsWithAClearMessage()
+    {
+        var services = new ServiceCollection();
+
+        var act = () => services.AddTaskEventing(BuildConfiguration(password: string.Empty));
+
+        // Without this the process would start and every broker operation would fail with an
+        // authentication error only after its retries.
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Password*not configured*");
     }
 }

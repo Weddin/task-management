@@ -48,11 +48,13 @@ public sealed record TaskChangedEvent
     public string Status { get; init; } = string.Empty;
 
     /// <summary>
-    /// Task status before the change, as the name of <c>TaskItemStatus</c>. Equal to
-    /// <see cref="Status"/> for create and delete.
+    /// Task status before the change, as the name of <c>TaskItemStatus</c>, or <see langword="null"/>
+    /// when the event is not a status change: a created task has no previous status, and a deleted
+    /// task is reported with the status it had at the moment of deletion. For an update that kept the
+    /// status, <see cref="PreviousStatus"/> equals <see cref="Status"/>.
     /// </summary>
     [JsonConverter(typeof(TaskStatusJsonConverter))]
-    public string PreviousStatus { get; init; } = string.Empty;
+    public string? PreviousStatus { get; init; }
 
     /// <summary>Creation timestamp of the task in UTC.</summary>
     public DateTime CreatedAt { get; init; }

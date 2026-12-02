@@ -40,6 +40,20 @@ public sealed class TaskEventMessage
             : null;
 
     /// <summary>
+    /// Reports whether the event carries a meaningful value of the property.
+    /// </summary>
+    /// <param name="propertyName">Property name, matched case-insensitively.</param>
+    /// <returns>
+    /// <see langword="true"/> when the property exists and is neither <c>null</c> nor an empty string.
+    /// A number counts as a value, so a producer that sends the numeric form of a status cannot pass as
+    /// "no value".
+    /// </returns>
+    public bool HasValue(string propertyName)
+        => TryFind(propertyName, out var value)
+        && value.ValueKind != JsonValueKind.Null
+        && !(value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString()));
+
+    /// <summary>
     /// Reads a GUID property of the event.
     /// </summary>
     /// <param name="propertyName">Property name, matched case-insensitively.</param>

@@ -27,7 +27,7 @@ src/
 tools/
   TaskManagement.Migrations.Postgres # design-time фабрика и миграции EF Core
 tests/
-  TaskManagement.UnitTests       # 88 unit-тестов (Core, репозиторий, валидаторы, eventing)
+  TaskManagement.UnitTests       # 105 unit-тестов (Core, репозиторий, валидаторы, eventing)
   TaskManagement.IntegrationTests # 32 интеграционных теста (PostgreSQL, RabbitMQ, HTTP API)
 ```
 
@@ -216,12 +216,17 @@ curl -X DELETE http://localhost:8080/api/tasks/{id}
 - типы событий: `task.created`, `task.updated`, `task.deleted`;
 - в событии есть `EventId`, `TaskId`, `UserId`, `Title`, `Description`, `Status`,
   `PreviousStatus`, `CreatedAt`, `UpdatedAt`, `OccurredAt`; статусы передаются именами
-  (`"New"`, `"InProgress"`, `"Done"`), потребитель понимает и числовую форму старых продюсеров.
+  (`"New"`, `"InProgress"`, `"Done"`), потребитель понимает и числовую форму старых продюсеров;
+- `PreviousStatus` есть только у `task.updated`: у созданной задачи предыдущего статуса нет,
+  а удалённая задача сообщается со статусом, в котором её удалили. Если `PUT` оставил статус
+  прежним, `PreviousStatus` равен `Status`, и в логе статус печатается один раз (`Status=InProgress`):
+  перехода не было, и придумывать его лог не должен.
 
 Строка лога слушателя:
 
 ```
 [02:43:50 INF] Task event task.updated: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New->InProgress CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:50Z EventId=... OccurredAt=...
+[02:43:12 INF] Task event task.created: TaskId=c9f76e39-... UserId=22222222-... Title="Prepare the release" Status=New CreatedAt=2026-11-30T22:43:12Z UpdatedAt=2026-11-30T22:43:12Z EventId=... OccurredAt=...
 ```
 
 Режим слушателя выбирается ключом `Listener:Mode`, и в очереди всегда ровно один потребитель:
@@ -248,7 +253,7 @@ API, `src/TaskManagement.Api/appsettings.json`:
 | `Persistence:MigrationsAssembly` | `TaskManagement.Migrations.Postgres` | сборка с миграциями EF Core |
 | `Persistence:LogSensitiveData` | `false` | логировать значения параметров запросов EF Core |
 | `RabbitMq:Host`, `RabbitMq:Port` | `localhost`, `5672` | адрес брокера |
-| `RabbitMq:Username`, `RabbitMq:Password` | `guest`, пусто — пароль задаётся извне | учётные данные |
+| `RabbitMq:Username`, `RabbitMq:Password` | `guest`, пусто — пароль задаётся извне, без него процесс не стартует | учётные данные |
 | `RabbitMq:VirtualHost` | `/` | виртуальный хост |
 | `RabbitMq:EventExchange`, `RabbitMq:EventQueue` | `task-events`, `task-events` | обмен и очередь событий |
 | `RabbitMq:DeadLetterExchange`, `RabbitMq:DeadLetterQueue` | `task-events-dlx`, `task-events-dlq` | куда попадают сообщения, которые не удалось разобрать |
@@ -335,10 +340,13 @@ Design-time фабрика `PostgresDbContextFactory` читает `ConnectionSt
 ./scripts/run-tests.sh integration  # только integration
 ```
 
-**Unit — 88 тестов** (`dotnet test tests/TaskManagement.UnitTests -c Release`): инварианты и
+**Unit — 105 тестов** (`dotnet test tests/TaskManagement.UnitTests -c Release`): инварианты и
 переходы статусов `TaskItem`, поведение `TaskService` (публикация событий, ошибки,
 конкурентность), `EfTaskRepository` на InMemory-провайдере, валидаторы запросов, имена и
-аргументы топологии RabbitMQ, валидация `RabbitMqOptions`, разбор payload события.
+аргументы топологии RabbitMQ, валидация `RabbitMqOptions` (в том числе отказ старта при
+незаданном пароле), контракт публикуемого события (тип изменения, имена статусов, отсутствие
+`PreviousStatus` у создания и удаления, отсутствие стрелки, когда статус не менялся), разбор
+payload события.
 
 **Integration — 32 теста** (`dotnet test tests/TaskManagement.IntegrationTests -c Release`) на
 настоящих PostgreSQL и RabbitMQ из `docker-compose.test.yml`: отдельный compose-проект

@@ -23,7 +23,7 @@ public sealed class MassTransitTaskEventPublisher : ITaskEventPublisher
 
     /// <inheritdoc />
     public Task PublishCreatedAsync(TaskItem task, CancellationToken cancellationToken = default)
-        => PublishAsync(task, TaskItemStatus.New, TaskChangedEvent.CreatedType, cancellationToken);
+        => PublishAsync(task, previousStatus: null, TaskChangedEvent.CreatedType, cancellationToken);
 
     /// <inheritdoc />
     public Task PublishUpdatedAsync(TaskItem task, TaskItemStatus previousStatus, CancellationToken cancellationToken = default)
@@ -31,9 +31,9 @@ public sealed class MassTransitTaskEventPublisher : ITaskEventPublisher
 
     /// <inheritdoc />
     public Task PublishDeletedAsync(TaskItem task, CancellationToken cancellationToken = default)
-        => PublishAsync(task, task.Status, TaskChangedEvent.DeletedType, cancellationToken);
+        => PublishAsync(task, previousStatus: null, TaskChangedEvent.DeletedType, cancellationToken);
 
-    private Task PublishAsync(TaskItem task, TaskItemStatus previousStatus, string changeType, CancellationToken cancellationToken)
+    private Task PublishAsync(TaskItem task, TaskItemStatus? previousStatus, string changeType, CancellationToken cancellationToken)
     {
         var domainEvent = new TaskChangedEvent
         {
@@ -46,7 +46,12 @@ public sealed class MassTransitTaskEventPublisher : ITaskEventPublisher
             // The contract carries the status name, not the numeric value of the enum: MassTransit
             // serializes a .NET enum as a number by default, which a plain JSON consumer cannot read.
             Status = TaskStatusNames.Of(task.Status),
-            PreviousStatus = TaskStatusNames.Of(previousStatus),
+
+            // Only an update has a status to come from. Create has no earlier status, and delete
+            // reports the status the task had, so neither event invents a transition.
+            PreviousStatus = previousStatus is null
+                ? null
+                : TaskStatusNames.Of(previousStatus.Value),
             CreatedAt = task.CreatedAt,
             UpdatedAt = task.UpdatedAt
         };

@@ -25,6 +25,33 @@ public static class TaskStatusNames
         return status.ToString();
     }
 
+    /// <summary>Status text rendered when the event carries no status at all.</summary>
+    public const string UnknownStatusName = "unknown";
+
+    /// <summary>
+    /// Renders the status part of an event for a log line: <c>"New-&gt;InProgress"</c> when the task moved
+    /// from one status to another, and a single status when it did not move. A single status is rendered
+    /// when there is no previous one (a created or a deleted task) and when the previous status equals
+    /// the current one (an update that kept the status), so a log line never claims a transition the
+    /// domain forbids, such as <c>Done-&gt;Done</c>.
+    /// </summary>
+    /// <param name="previousStatus">Status before the change, <see langword="null"/> when there is none.</param>
+    /// <param name="status">Status after the change, <see langword="null"/> when the event carries none.</param>
+    /// <returns>The status change rendered as text.</returns>
+    public static string DescribeChange(string? previousStatus, string? status)
+    {
+        // Without the status the event reached there is nothing to render an arrow to: describing a
+        // change to an unknown status would invent the very transition this method exists to avoid.
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return UnknownStatusName;
+        }
+
+        return string.IsNullOrWhiteSpace(previousStatus) || previousStatus == status
+            ? status
+            : $"{previousStatus}->{status}";
+    }
+
     /// <summary>
     /// Converts a status name from the event contract back to the domain status.
     /// </summary>

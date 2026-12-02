@@ -33,14 +33,13 @@ public sealed class TaskChangedEventConsumer : IConsumer<TaskChangedEvent>
 
         _logger.LogInformation(
             "Task event {ChangeType}: TaskId={TaskId} UserId={UserId} Title=\"{Title}\" " +
-            "Status={PreviousStatus}->{Status} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
+            "Status={StatusChange} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
             "EventId={EventId} OccurredAt={OccurredAt:O}",
             domainEvent.ChangeType,
             domainEvent.TaskId,
             domainEvent.UserId,
             domainEvent.Title,
-            domainEvent.PreviousStatus,
-            domainEvent.Status,
+            TaskStatusNames.DescribeChange(domainEvent.PreviousStatus, domainEvent.Status),
             domainEvent.CreatedAt,
             domainEvent.UpdatedAt,
             domainEvent.EventId,

@@ -24,8 +24,13 @@ public sealed class RabbitMqOptions
     [Required]
     public string Username { get; init; } = "guest";
 
-    /// <summary>Password of the user.</summary>
-    public string Password { get; init; } = "guest";
+    /// <summary>
+    /// Password of the user. It has no default on purpose: credentials come from the environment or
+    /// user-secrets. Registering the eventing rejects an empty value with a clear message, so a missing
+    /// password is a startup problem rather than a silent attempt to connect with a well-known
+    /// development credential.
+    /// </summary>
+    public string Password { get; init; } = string.Empty;
 
     /// <summary>Virtual host. Must start with '/'.</summary>
     [Required]

@@ -85,6 +85,11 @@ public class TaskEventPublicationTests
 
         message.Should().NotBeNull("no delete event for task {0} arrived on the queue within {1}. Messages seen: {2}",
             created.Id, EventWaitTimeout, Describe(recorder));
+
+        ReadStatus(message!, "status").Should().Be(TaskItemStatus.New,
+            "the deleted task was still new, so the event reports the status it had");
+        message!.HasValue("previousStatus").Should().BeFalse(
+            "deleting a task is not a status change, so the event must not invent a previous status");
     }
 
     [Fact]
@@ -111,7 +116,8 @@ public class TaskEventPublicationTests
         message.ReadString("title").Should().Be("Contract payload");
         message.ReadString("description").Should().Be("Fields the consumer relies on");
         ReadStatus(message, "status").Should().Be(TaskItemStatus.New);
-        ReadStatus(message, "previousStatus").Should().Be(TaskItemStatus.New);
+        message.HasValue("previousStatus").Should().BeFalse(
+            "a created task has no previous status, so the event must not report one");
     }
 
     [Fact]

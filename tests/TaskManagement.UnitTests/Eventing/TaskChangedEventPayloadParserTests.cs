@@ -64,6 +64,54 @@ public class TaskChangedEventPayloadParserTests
     }
 
     [Fact]
+    public void Parse_EventWithANullPreviousStatus_IsDecodedWithoutOne()
+    {
+        var json = """
+            {"changeType":"task.created","taskId":"33e7e06c-62f5-4192-8c22-6441a16a9e18",
+             "status":"New","previousStatus":null}
+            """;
+
+        var payload = TaskChangedEventPayloadParser.Parse(json);
+
+        payload.Should().NotBeNull();
+        payload!.Status.Should().Be("New");
+        payload.PreviousStatus.Should().BeNull("a created task has no previous status");
+    }
+
+    [Fact]
+    public void Parse_EventWithoutAnyPreviousStatusProperty_IsDecodedWithoutOne()
+    {
+        var json = """
+            {"changeType":"task.deleted","taskId":"33e7e06c-62f5-4192-8c22-6441a16a9e18","status":"Done"}
+            """;
+
+        var payload = TaskChangedEventPayloadParser.Parse(json);
+
+        payload.Should().NotBeNull();
+        payload!.ChangeType.Should().Be("task.deleted");
+        payload.PreviousStatus.Should().BeNull("deleting a task is not a status change");
+    }
+
+    [Fact]
+    public void Parse_EventWithANullStatus_IsDecodedWithoutOne()
+    {
+        var json = """
+            {"changeType":"task.updated","taskId":"33e7e06c-62f5-4192-8c22-6441a16a9e18",
+             "status":null,"previousStatus":"New"}
+            """;
+
+        var payload = TaskChangedEventPayloadParser.Parse(json);
+
+        payload.Should().NotBeNull();
+        payload!.Status.Should().BeNull(
+            "System.Text.Json handles null itself, so the status converter is not asked to guess a status");
+
+        // The log line must say that the status is unknown instead of rendering "New->".
+        TaskStatusNames.DescribeChange(payload.PreviousStatus, payload.Status)
+            .Should().Be(TaskStatusNames.UnknownStatusName);
+    }
+
+    [Fact]
     public void Parse_PascalCasePropertyNames_AreMatchedCaseInsensitively()
     {
         var json = """

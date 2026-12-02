@@ -11,9 +11,22 @@ namespace TaskManagement.Eventing.Contracts;
 /// send. Both forms are normalized to the status name, so the rest of the listener only ever sees
 /// one representation.
 /// </summary>
+/// <remarks>
+/// This converter is for a reference type, so <see cref="JsonConverter.HandleNull"/> is <see
+/// langword="false"/> and System.Text.Json handles a JSON <c>null</c> itself: on a nullable property
+/// a <c>null</c> arrives as <see langword="null"/> without calling <see cref="Read"/>. An absent
+/// property keeps the property initializer. A consumer therefore treats "no status" as <see
+/// langword="null"/> or an empty name, and <see cref="TaskStatusNames.DescribeChange"/> renders it as
+/// <see cref="TaskStatusNames.UnknownStatusName"/>.
+/// </remarks>
 public sealed class TaskStatusJsonConverter : JsonConverter<string>
 {
     /// <inheritdoc />
+    /// <remarks>
+    /// The <see cref="JsonTokenType.Null"/> case is defensive: it is not reached for a nullable
+    /// property because of <see cref="JsonConverter.HandleNull"/>, but it keeps the converter safe for
+    /// direct use.
+    /// </remarks>
     public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         switch (reader.TokenType)

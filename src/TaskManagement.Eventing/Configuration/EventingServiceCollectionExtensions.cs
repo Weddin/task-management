@@ -48,6 +48,16 @@ public static class EventingServiceCollectionExtensions
                 $"Invalid {RabbitMqOptions.SectionName} configuration: {string.Join(" ", problems)}");
         }
 
+        // An empty password is a configuration mistake rather than a credential. Failing here avoids
+        // every RabbitMQ operation failing later with an authentication error after its retries.
+        if (string.IsNullOrEmpty(options.Password))
+        {
+            throw new InvalidOperationException(
+                $"Invalid {RabbitMqOptions.SectionName} configuration: " +
+                $"{RabbitMqOptions.SectionName}:{nameof(RabbitMqOptions.Password)} is not configured; " +
+                "set the RabbitMq__Password environment variable or store it with dotnet user-secrets.");
+        }
+
         var topology = EventTopology.From(options);
 
         services.AddSingleton(options);

@@ -177,14 +177,13 @@ public sealed class RawTaskChangeConsumer : IAsyncDisposable
 
             _logger.LogInformation(
                 "Task event {ChangeType}: TaskId={TaskId} UserId={UserId} Title=\"{Title}\" " +
-                "Status={PreviousStatus}->{Status} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
+                "Status={StatusChange} CreatedAt={CreatedAt:O} UpdatedAt={UpdatedAt:O} " +
                 "EventId={EventId} OccurredAt={OccurredAt:O}",
                 payload.ChangeType,
                 payload.TaskId,
                 payload.UserId,
                 payload.Title,
-                payload.PreviousStatus,
-                payload.Status,
+                TaskStatusNames.DescribeChange(payload.PreviousStatus, payload.Status),
                 payload.CreatedAt,
                 payload.UpdatedAt,
                 payload.EventId,
